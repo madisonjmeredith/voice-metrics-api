@@ -6,7 +6,9 @@ does with those frames.
     .venv/bin/python spike/octave_floor.py AUDIO...
 
 Any format ffmpeg reads. It works on Praat's frames, with no alignment, so it
-says nothing about phone midpoints; replay through the service for those.
+says nothing about phone midpoints; replay through the service for those. Its
+floor comes from the whole clip, and the service's from the frames under the
+aligned speech (#52), so they agree only when nothing voiced sits outside it.
 Takes are labeled by position so file names stay out of the output.
 """
 

@@ -455,8 +455,9 @@ Hz against 225 to 229 Hz for the same speaker. `flag_outliers` kept them.
 2026. 46 of them had a run of 4 or more frames under 0.6 times their median,
 almost all from higher voices; for a lower voice, the octave below is already
 under 75 Hz. `speaker_floor` puts the floor at 0.6 times the median of the
-first pass's voiced frames, never under 75 Hz, and `AudioAnalyzer` runs a
-second pitch pass with that floor when any first-pass frame reads under it.
+first pass's voiced frames under the aligned speech phones (#52, below),
+never under 75 Hz, and `AudioAnalyzer` runs a second pitch pass with that
+floor when any first-pass frame reads under it.
 The floor is tied to the median, not to 0.75 times the 25th
 percentile, which is the usual two-pass rule: one take had 28% of its voiced
 frames in low runs, and its 25th percentile landed inside them. Of 922 low
@@ -482,6 +483,33 @@ flags as the clip's mean and SD moved. `resonance.balanced` moved more than
 0.01 on 14 takes, by at most 0.064. Rerun the spike and that replay if
 `SPEAKER_FLOOR_RATIO` or the Praat version changes. No score reads
 `stats.json`'s F0, so this doesn't touch the parity test.
+
+**The speaker floor comes from the speech, not the whole clip (#52).** A
+steady sound outside the speech is voiced in every frame, so when the floor
+took every frame, a tone ahead of the read with more frames than the voice set
+it (a 520 Hz tone put it near 312 Hz). Every real frame then read low, and the
+second pass read the voice an octave up or found no voicing and refused the
+take with `too_little_voicing`. `measure_phones` builds `AudioAnalyzer` from
+the spans of the speech phones it reads, so the floor and the readings come
+from the same phones; `speech=None` (the warm-up, `test_analyzer.py`) still
+takes every frame. The low-frame mask and the second pass stay over the whole
+sound. Phones, not `speech_span`, because the span keeps `SPAN_PAD` on each
+side and every pause inside the read, and it is None when Silero hears
+nothing. Replayed under emulation on November 30, 2026, over the 41 takes with
+transcripts: 35 bodies matched `main`'s byte for byte, and the other 6 moved
+only where voiced frames under silence between words nudged the floor by under
+0.1 Hz (one pitch median by 0.2 Hz, no `balanced`). With 3 s of 520 Hz at 0.3
+in front, `main` kept 27 within 5 Hz of the plain median, moved 5 (up to +265
+Hz), and refused 9; the branch kept 40, and the 41st moved 5.5 Hz, as it does
+behind 3 s of silence. With 8 s, `main` kept 11, moved 13, and refused 17; the
+branch kept all 41. A tone right up against the read still moves `balanced`
+through `SPAN_PAD` (`hello.wav`: 0.553 plain, 0.600 to 0.611 behind a tone,
+0.550 to 0.560 behind silence of the same length), so the integration test
+for #52 checks pitch only. Shifting a take later in the file with 3 s of
+digital silence moves `balanced` by up to 0.079 (15 of 41 takes over 0.01),
+against 0.004 at most for a re-encode alone; that is #53, not fixed.
+`analyzer_pool._measure` stays a one-line wrapper over `measure_phones`
+because spikes and `tests/test_api.py` import it.
 
 **The aligned phone label is the stats key.** The reference looked up the
 cmudict pronunciation by index within the word, which drifts on pronunciation
