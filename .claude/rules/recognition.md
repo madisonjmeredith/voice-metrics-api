@@ -1,0 +1,116 @@
+---
+paths:
+  - "app/recognizer.py"
+  - "app/recognizer_pool.py"
+  - "app/transcript_match.py"
+  - "app/pool.py"
+  - "tests/test_recognizer_pool.py"
+  - "tests/test_transcript_match.py"
+  - "spike/recognition.py"
+  - "spike/heard_scoring.py"
+---
+
+# Recognition
+
+Each entry here was measured or negotiated, not defaulted.
+
+**Recognition reports how much of the transcript was heard (#25).** Forced
+alignment places every in-vocabulary word whatever the audio holds, so a fluent
+read of other words aligned like a real one (#3: `hello.wav` against "Can you
+hear me okay?" at 0.731 `speech_coverage`). Whisper tiny.en (faster-whisper,
+int8) transcribes the clip in its own worker beside the alignment and Praat.
+`recognition.word_coverage` is the share of the aligned words, `<unk>` left
+out, that appear in order in what it heard: a longest common subsequence over
+Whisper's English normalizer on both sides. Insertions cost nothing by design,
+so a stumble, a repeat, or a trailing hallucination doesn't count against a
+genuine read; extra speech past the transcript already lowers
+`speech_coverage`. The transcript side is normalized a run at a time between
+`<unk>`s so a number can't join across one.
+
+Measured with `spike/recognition.py` under emulation on November 7, 2026, over
+58 genuine takes that get a 200 (the reference project's samples and the
+client's takes) and 57 pairs of one take's audio with another's transcript:
+tiny.en and base.en both put the lowest genuine read at 0.667 (a tongue twister
+Whisper corrected toward "The quick...") and the next at 0.800, and the highest
+mismatched pair at 0.500 (two near-identical greetings). base.en left 5 genuine
+reads under 0.9 to tiny.en's 10 but takes about 1.8 times as long. Vosk small
+left 29 under 0.9 and one at 0.208. Two takes that pass every floor read 0 on
+all three: a near-silent one (-51 dB) and full-scale non-speech at 0.93
+`speech_coverage`. 54 of the 57 mismatched pairs clear the client's 0.3
+`speech_coverage` floor. Replayed through the built service, 114 of 115 figures
+matched the spike exactly and one moved by 0.015. That isn't #28's dither:
+`word_coverage` reads only the aligned words' labels, identical requests
+return the same `recognition` (22 takes, four requests each, November 10,
+2026), and the cause wasn't found. A hosted recognizer was
+rejected because each take's audio and a transcript that often carries a first
+name would leave the server. base.en is the upgrade if a real threshold turns
+out tight.
+
+Whisper never gets the transcript as a prompt, which would bias it toward
+hearing it. Decoding is temperature 0 with no fallback loop, which bounds its
+time, and `condition_on_previous_text=False`. The audio goes in as samples
+(`read_samples` in `converter.py`) because faster-whisper 1.2.1 opens a path
+with an `av.open()` argument PyAV 19 dropped.
+
+Rosetta has no AVX, so CTranslate2 runs about 15 times slower under emulation:
+a 58.8 s clip took 13.9 s emulated (18 s with the aligner and Praat busy) and
+0.93 s on native arm64. Native x86 is unmeasured. `RECOGNIZE_TIMEOUT` is 10 s,
+used twice like `ALIGN_TIMEOUT`, so recognition's worst case sits inside
+alignment's 20 s plus Praat. Under emulation a clip past about 35 s runs out the
+clock and restarts the recognizer; `RECOGNIZE_TIMEOUT=30` gets the figure
+locally (0.97 for the 58.8 s clip, 15.2 s end to end). `RECOGNIZER_THREADS`
+defaults to 2, not the CPU count, for `ANALYZER_WORKERS`'s reason (`.claude/rules/pools.md`). The worker
+holds 210 to 330 MB and loads in about 4 s.
+
+When the recognizer is busy, times out, or has lost its worker, `/analyze`
+still answers 200 with `recognition: null` and the request line names the
+reason. Those strings live in `RECOGNITION_FAILURES`, apart from `ERRORS`:
+they aren't refusals and get no error body, and the contract test keeps them
+from colliding with an error code. An unexpected exception from the worker is
+still a 500. The probes report `recognizer` but only the aligner and the
+analyzer decide the verdict, so an advisory figure can't get an instance
+replaced; the next call restarts a down recognizer. A recognizer that won't
+load at boot exits like the other pools, since that's a broken image. Under
+emulation a burst of six 58.8 s takes all answered 200 within 18.6 s with no
+aligner restart and `/health` under 25 ms (their recognitions came back null).
+
+`/analyze` cancels recognition whenever alignment fails or a refusal fires.
+`SerialPool` runs each call's run half in a task under `asyncio.shield`, so a
+caller cancelled mid-run leaves the call timed and holding the turn until the
+worker is free, and one cancelled while queued gives up its turn without
+reaching the worker. Without the shield the cancel released `_turn` and the
+next call queued in the executor behind the abandoned one, which #18 rules
+out. `retrieve` marks the abandoned run's exception seen because Python 3.14's
+`shield` no longer does (3.12's does). Tests in `tests/test_worker.py` fail
+without either.
+
+MFA's `transcription.models` imports faster-whisper whenever it's installed,
+so the aligner process maps CTranslate2 too. It costs nothing measurable: the
+aligner held 1,350 MB with it and 1,360 MB without, and loaded as fast.
+
+**Scores count every aligned word, heard or not (#42).** `compare` in
+`app/transcript_match.py` marks which aligned words the recognizer heard
+(`words[].heard` under `include_phones`), and scoring ignores the marks on
+purpose. Each aligned word is normalized on its own and diffed against its
+run's normalization, so a merged number (`twenty five` to `25`) belongs to
+every word in it and a contraction's two tokens to one word. A word is heard
+only when all its tokens matched, and LCS ties keep the earliest transcript
+words. `spike/heard_scoring.py` tried two ways of using the marks over 41 takes
+(the reference project's 21 samples and 20 client takes) under emulation on
+November 11, 2026. Its partial reads cut the second half or the middle third of
+a take's words out of its audio, and each one's truth is the cut audio aligned
+with only the words it holds. Leaving the unheard words' phones out brought no
+partial read closer: given the whole transcript, the aligner squeezes every
+word into the audio there is, so the heard words sit over the wrong audio too
+(on one take "friends" landed at 1.73 s and was said at 2.35 s). Aligning again
+with only the heard words did help (median error with the middle third cut:
+pitch 2.8 to 0.5 Hz, `balanced` 0.042 to 0.008). But it moved the 22 genuine
+takes with a misheard word by a median 1.1 Hz and 0.010 of resonance median
+(max 13.2 Hz), it would run recognition, a second alignment, and Praat one
+after another, and the scores would then depend on the recognizer answering.
+It wasn't worth that, because most partial reads never score (39 of 72 failed
+alignment) and `word_coverage` separates the rest: partial reads that aligned
+read 0.31 to 0.72, genuine reads 0.82 and up apart from a tongue twister at
+0.67, and reads of another take's prompt 0 to 0.25. A floor on `word_coverage`
+in the client is the fix. The spike's partial reads are synthetic cuts;
+revisit with real partial takes that align and pass such a floor.
