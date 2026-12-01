@@ -278,7 +278,7 @@ Under emulation the recognizer runs about 15 times slower than it does natively 
 
 ## Deploying to Cloud Run
 
-`cloudbuild.yaml` builds the `base` stage on amd64 in Cloud Build and pushes it to Artifact Registry. That skips the emulated build on Apple Silicon and the upload of a 0.85 GB image from your own machine. The steps assume a Google Cloud project with billing on and `gcloud` signed in to it, and they use `us-east4`. Swap in your own region and `PROJECT_ID`.
+`cloudbuild.yaml` builds the `base` stage on amd64 in Cloud Build and pushes it to Artifact Registry. That skips the emulated build on Apple Silicon and uploading the image from your own machine. The steps assume a Google Cloud project with billing on and `gcloud` signed in to it, and they use `us-east4`. Swap in your own region and `PROJECT_ID`.
 
 1. Enable the APIs and create the image repository:
 

@@ -825,4 +825,4 @@ python3 spike/lock.py   # after editing env.yaml or requirements.txt
 docker buildx build --platform linux/amd64 --load -t voice-metrics-api .
 ```
 
-amd64 only, for the reasons in the README. The image is about 1.04 GB (0.86 GB before the recognizer).
+amd64 only, for the reasons in the README.
