@@ -61,7 +61,7 @@ def test_the_pool_measures_what_an_in_process_pass_does(start_pool, vowel_a):
         await pool.wait_ready()
         return await pool.measure(vowel_a, alignment)
 
-    assert asyncio.run(scenario()) == measure_phones(AudioAnalyzer(vowel_a), alignment)
+    assert asyncio.run(scenario()) == measure_phones(vowel_a, alignment)
 
 
 def test_the_event_loop_keeps_running_through_a_praat_pass(start_pool, tmp_path):

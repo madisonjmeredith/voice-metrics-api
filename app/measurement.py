@@ -7,6 +7,7 @@ midpoint readings, so a midpoint reading is what gets compared to them.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from app.aligner import Alignment, PhoneSpan
@@ -27,11 +28,13 @@ class MeasuredPhone:
         return self.span.label
 
 
-def measure_phones(analyzer: AudioAnalyzer, alignment: Alignment) -> list[MeasuredPhone]:
+def measure_phones(wav_path: Path, alignment: Alignment) -> list[MeasuredPhone]:
+    phones = alignment.speech_phones
+    analyzer = AudioAnalyzer(wav_path, [(p.start, p.end) for p in phones])
     return [
         MeasuredPhone(
             span=phone,
             F=[analyzer.get_pitch_at(phone.midpoint), *analyzer.get_formants_at(phone.midpoint)],
         )
-        for phone in alignment.speech_phones
+        for phone in phones
     ]

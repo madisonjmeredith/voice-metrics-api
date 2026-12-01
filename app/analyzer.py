@@ -4,13 +4,13 @@ Praat-based pitch and formant measurement using parselmouth.
 Adapted from formantry's analyzer. The analysis parameters are the ones the
 reference project's textgrid-formants.praat used when it built stats.json,
 and they are kept for parity with that data rather than tuned. The one
-departure: a pitch reading far under the clip's median is taken from a second
+departure: a pitch reading far under the speech's median is taken from a second
 pass whose floor rules out the octave below the speaker.
 """
 
 import math
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 import parselmouth
@@ -48,11 +48,12 @@ def speaker_floor(frequencies: np.ndarray) -> float:
 class AudioAnalyzer:
     """Pitch and formant tracks for one WAV, queried at arbitrary times."""
 
-    def __init__(self, audio_path: Path) -> None:
+    def __init__(self, audio_path: Path, speech: Optional[Sequence[tuple[float, float]]] = None) -> None:
+        """Take the speaker floor from the frames inside `speech`'s (start, end) spans, or from all of them."""
         sound = parselmouth.Sound(str(audio_path))
         self._pitch = track_pitch(sound, PITCH_FLOOR)
         frequencies = self._pitch.selected_array["frequency"]
-        self.pitch_floor = speaker_floor(frequencies)
+        self.pitch_floor = speaker_floor(frequencies if speech is None else frequencies[self._frames_in(speech)])
         self._low = (frequencies > 0) & (frequencies < self.pitch_floor)
         self._reread = track_pitch(sound, self.pitch_floor) if self._low.any() else self._pitch
         self._formant = sound.to_formant_burg(
@@ -62,6 +63,14 @@ class AudioAnalyzer:
             window_length=FORMANT_WINDOW,
             pre_emphasis_from=PRE_EMPHASIS_FROM,
         )
+
+    def _frames_in(self, spans: Sequence[tuple[float, float]]) -> np.ndarray:
+        times = self._pitch.xs()
+        inside = np.zeros(times.size, dtype=bool)
+        for start, end in spans:
+            first, last = np.searchsorted(times, (start, end))
+            inside[first:last] = True
+        return inside
 
     def _reads_low(self, time: float) -> bool:
         """Whether either first-pass frame a linear read at `time` draws on is under the floor."""

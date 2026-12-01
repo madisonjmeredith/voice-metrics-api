@@ -35,7 +35,7 @@ def _warm_up() -> None:
 
 
 def _measure(wav_path: Path, alignment: Alignment) -> list[MeasuredPhone]:
-    return measure_phones(AudioAnalyzer(wav_path), alignment)
+    return measure_phones(wav_path, alignment)
 
 
 def _timed(fn, *args):

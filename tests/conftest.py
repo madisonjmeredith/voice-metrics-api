@@ -197,6 +197,12 @@ def hello_after_lead_in(audio_dir: Path) -> Path:
     return write_wav(audio_dir / "hello_lead_in.wav", signal)
 
 
+@pytest.fixture(scope="session")
+def hello_after_tone(audio_dir: Path, tone: Path) -> Path:
+    """hello.wav after the tone, whose voiced frames outnumber the speech's."""
+    return write_wav(audio_dir / "hello_after_tone.wav", np.concatenate([read_samples(tone), read_samples(HELLO_WAV)]))
+
+
 @pytest.fixture
 def garbage(tmp_path: Path) -> Path:
     path = tmp_path / "garbage.webm"

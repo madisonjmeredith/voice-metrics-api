@@ -192,6 +192,15 @@ def test_a_low_level_lead_in_does_not_move_the_scores(app_client, hello_after_le
 
 
 @needs_mfa
+def test_a_tone_before_the_speech_does_not_move_the_pitch(app_client, hello_after_tone):
+    plain = post_analyze(app_client, HELLO_WAV, HELLO_TEXT)
+    toned = post_analyze(app_client, hello_after_tone, HELLO_TEXT)
+
+    assert toned.status_code == plain.status_code == 200, toned.text
+    assert toned.json()["pitch"]["median"] == pytest.approx(plain.json()["pitch"]["median"], abs=5.0)
+
+
+@needs_mfa
 @needs_whisper
 def test_a_fluent_read_of_other_words_is_not_heard_as_the_transcript(app_client):
     response = post_analyze(app_client, HELLO_WAV, "Can you hear me okay?")
