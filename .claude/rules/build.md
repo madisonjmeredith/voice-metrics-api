@@ -52,3 +52,25 @@ fetch and unpack files whose checksums are checked. `requirements-dev.txt`
 stays unlocked because it only adds pytest, httpx, and their dependencies to
 the `test` stage, which doesn't ship. The local `.venv` installs
 `requirements.txt` unlocked, so it can run a newer FastAPI than the image.
+
+**CI deploys `main` to Cloud Run (#50).** The Workload Identity provider
+accepts only this repository's ID, `refs/heads/main`, and `push` events, and the
+deployer account holds only the roles the README's setup lists, each on its one
+resource. So nothing short of a merge to `main` exercises the deploy job; on a
+pull request it shows as skipped. The repo's Actions logs and artifacts are public:
+
+- The project ID and the provider are secrets, not variables, so they're masked
+  wherever they appear, including inside the image path and the deployer's email.
+  The project ID is also the client's name.
+- The project number is masked, read from the provider. The service's legacy
+  `…-uw.a.run.app` URL doesn't contain it, so the deploy runs with user output
+  off rather than printing that URL.
+- `DOCKER_BUILD_SUMMARY` and `DOCKER_BUILD_RECORD_UPLOAD` are off because the
+  `.dockerbuild` artifact names the image unmasked.
+
+The deploy passes only `--image`, so CPU, memory, the secret, and the rest stay
+as they were set by hand. The concurrency group stops deploys from overlapping
+but doesn't order them, so the deploy step skips when `main` has moved past its
+commit. A rollback with `update-traffic --to-revisions` pins traffic, and later
+deploys serve nothing until `--to-latest`. `provenance: false` keeps the push a
+single amd64 manifest like Cloud Build's.
