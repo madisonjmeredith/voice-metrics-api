@@ -55,6 +55,25 @@ time, and `condition_on_previous_text=False`. The audio goes in as samples
 (`read_samples` in `converter.py`) because faster-whisper 1.2.1 opens a path
 with an `av.open()` argument PyAV 19 dropped.
 
+**Decoding stays without timestamps (#56).** Without them faster-whisper 1.2.1
+moves `seek` past the whole 30 s window, so when the model ends its text at a
+pause between sentences the rest is never decoded. That cost 2 of 1,155 VCTK
+clips (sentence files joined with 0.3 s of silence) their second sentence, and
+2 of 12 two-sentence `say` clips joined with 2 s of silence (none with 1 s).
+Measured December 10, 2026, under emulation with 2 threads, with
+`spike/recognition.py`'s `+timestamps` candidate over 41 takes (the reference
+project's 21 samples and 20 calibration takes): no take dropped a sentence
+either way. Timestamps moved nine genuine reads by single mishearings in both
+directions (four gained 10 words, five lost 9, the worst 3), and left the
+lowest genuine read at 0.667 and the highest other-words pair at 0.250 (a
+sample whose "other" transcript is the same poem reads 0.85 either way and was
+left out). They cost 3% at the median on 5 to 15 s takes, 22% on 15 to 30 s
+takes, where a second window gets decoded, and took the 58.8 s clip from 12.3
+to 16.3 s. 120 `say` reads of the client's multi-sentence prompts dropped
+nothing either way and took 6% longer with timestamps. The switch was gated on
+no genuine read losing more than one word, and three did. Revisit if real takes
+come back with a later sentence missing from `recognition.text`.
+
 Rosetta has no AVX, so CTranslate2 runs about 15 times slower under emulation:
 a 58.8 s clip took 13.9 s emulated (18 s with the aligner and Praat busy) and
 0.93 s on native arm64. Native x86 is unmeasured. `RECOGNIZE_TIMEOUT` is 10 s,
