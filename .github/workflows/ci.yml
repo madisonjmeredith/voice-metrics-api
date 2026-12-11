@@ -102,4 +102,4 @@ jobs:
           fi
           # Its status output prints the service URL; errors still reach stderr.
           gcloud run deploy "$SERVICE" --region "$REGION" --image "$IMAGE" --quiet --no-user-output-enabled
-          echo "Serving $(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.latestReadyRevisionName)')"
+          echo "Deployed $(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.latestReadyRevisionName)')"
