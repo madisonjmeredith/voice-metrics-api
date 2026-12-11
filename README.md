@@ -336,6 +336,85 @@ The rest of the flags come from these measurements on a 2-CPU instance in `us-ea
 
 `--timeout 60` leaves room for a startup plus the longest clip the service accepts.
 
+### Deploying from CI
+
+After the first deploy, CI deploys every push to `main` whose tests pass. The `deploy` job in `.github/workflows/ci.yml` builds the `base` stage from the cache the `test` job fills, tags it with the short commit hash, and pushes it to Artifact Registry. Then it runs `gcloud run deploy` with only `--image`, so CPU, memory, the secret, and the rest of the flags from step 5 stay as they are. Change one by hand with `gcloud run services update` and later deploys keep it.
+
+When `main` has already moved past a run's commit, that run skips the deploy and leaves it to the newer run. That way two merges in a row can't leave the older one in production.
+
+The job signs in through Workload Identity Federation, so there's no service account key to store. It deploys as an account with three roles, each on the one resource it needs. It can't change IAM, so it can't open or close the service.
+
+The job depends on this one-time setup. Swap in your own `PROJECT_ID`, `PROJECT_NUMBER`, and `REGION`; `gcloud projects describe PROJECT_ID --format='value(projectNumber)'` prints the number. `1404790431` is this repository's ID, and a fork needs its own from `gh api repos/OWNER/REPO -q .id`.
+
+1. Create the deployer account and give it its three roles:
+
+   ```sh
+   gcloud services enable iamcredentials.googleapis.com sts.googleapis.com
+   gcloud iam service-accounts create voice-metrics-api-deployer
+   DEPLOYER=serviceAccount:voice-metrics-api-deployer@PROJECT_ID.iam.gserviceaccount.com
+   gcloud artifacts repositories add-iam-policy-binding voice-metrics-api --location REGION --member $DEPLOYER --role roles/artifactregistry.writer
+   gcloud run services add-iam-policy-binding voice-metrics-api --region REGION --member $DEPLOYER --role roles/run.developer
+   gcloud iam service-accounts add-iam-policy-binding voice-metrics-api-run@PROJECT_ID.iam.gserviceaccount.com --member $DEPLOYER --role roles/iam.serviceAccountUser
+   ```
+
+2. Create the identity pool and a provider that accepts only pushes to this repository's `main`, then let it act as the deployer:
+
+   ```sh
+   gcloud iam workload-identity-pools create github --location global
+   gcloud iam workload-identity-pools providers create-oidc voice-metrics-api --location global --workload-identity-pool github \
+     --issuer-uri https://token.actions.githubusercontent.com \
+     --attribute-mapping google.subject=assertion.sub,attribute.repository_id=assertion.repository_id \
+     --attribute-condition "assertion.repository_id == '1404790431' && assertion.ref == 'refs/heads/main' && assertion.event_name == 'push'"
+   gcloud iam service-accounts add-iam-policy-binding voice-metrics-api-deployer@PROJECT_ID.iam.gserviceaccount.com --role roles/iam.workloadIdentityUser \
+     --member principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/1404790431
+   ```
+
+   The provider matches on the repository's ID instead of its name so a repository that takes the name later can't use it.
+
+3. Give the workflow its settings:
+
+   ```sh
+   gh secret set GCP_PROJECT_ID --body PROJECT_ID
+   gh secret set GCP_WORKLOAD_IDENTITY_PROVIDER --body projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/voice-metrics-api
+   gh variable set GCP_REGION --body REGION
+   gh variable set GCP_ARTIFACT_REPOSITORY --body voice-metrics-api
+   gh variable set CLOUD_RUN_SERVICE --body voice-metrics-api
+   gh variable set GCP_DEPLOYER_SERVICE_ACCOUNT --body voice-metrics-api-deployer@PROJECT_ID.iam.gserviceaccount.com
+   ```
+
+The project ID and the provider are secrets instead of variables because this repository's Actions logs are public. A variable prints there as plain text. A secret is masked wherever it shows up, even inside the image path and the deployer's email. For the same reason the job masks the project number and runs the deploy with gcloud's output off, since its success message prints the service URL.
+
+### Updating by hand
+
+To deploy without CI, build the commit you're on and point the service at the new image:
+
+```sh
+gcloud builds submit --region REGION --config cloudbuild.yaml --substitutions=_REGION=REGION,_TAG=$(git rev-parse --short HEAD) .
+gcloud run deploy voice-metrics-api --region REGION --image REGION-docker.pkg.dev/PROJECT_ID/voice-metrics-api/voice-metrics-api:TAG
+```
+
+`TAG` is the short hash the build was tagged with. `cloudbuild.yaml` defaults `_REGION` to `us-east4`, so a service anywhere else needs its region in `_REGION` as well as in `--region`. Leave every other flag off the deploy so the service keeps the settings it has.
+
+### Rolling back
+
+Find the revision that was serving before the bad deploy:
+
+```sh
+gcloud run revisions list --service voice-metrics-api --region REGION
+```
+
+Then send all of the traffic to it:
+
+```sh
+gcloud run services update-traffic voice-metrics-api --region REGION --to-revisions=PREVIOUS_REVISION=100
+```
+
+That pins traffic to the revision you named. Deploys after it (from CI or by hand) create revisions that serve nothing until you send traffic back to the latest one:
+
+```sh
+gcloud run services update-traffic voice-metrics-api --region REGION --to-latest
+```
+
 ## Logs
 
 The service writes to stderr: a line at startup with the auth mode, one line per request, and a line whenever the aligner, the Praat workers, or the recognizer restart, finish loading, or fail to load. These came from a container whose aligner was killed while idle:
