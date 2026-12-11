@@ -21,10 +21,13 @@ hear me okay?" at 0.731 `speech_coverage`). Whisper tiny.en (faster-whisper,
 int8) transcribes the clip in its own worker beside the alignment and Praat.
 `recognition.word_coverage` is the share of the aligned words, `<unk>` left
 out, that appear in order in what it heard: a longest common subsequence over
-Whisper's English normalizer on both sides. Insertions cost nothing by design,
-so a stumble, a repeat, or a trailing hallucination doesn't count against a
-genuine read; extra speech past the transcript already lowers
-`speech_coverage`. The transcript side is normalized a run at a time between
+Whisper's English normalizer on both sides. Two adjacent tokens on one side
+also match the one token they make together on the other (#56): the normalizer
+turns a hyphen into a space, but Whisper writes some compounds closed
+("superimposition," "reentry"), which cost a genuine read both halves.
+Insertions cost nothing by design, so a stumble, a repeat, or a trailing
+hallucination doesn't count against a genuine read; extra speech past the
+transcript already lowers `speech_coverage`. The transcript side is normalized a run at a time between
 `<unk>`s so a number can't join across one.
 
 Measured with `spike/recognition.py` under emulation on November 7, 2026, over

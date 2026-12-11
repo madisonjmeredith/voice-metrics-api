@@ -8,6 +8,7 @@ spelled-out numbers don't count as differences.
 """
 
 from difflib import SequenceMatcher
+from itertools import pairwise
 from typing import NamedTuple, Optional
 
 from more_itertools import split_at
@@ -63,13 +64,31 @@ def transcript_words(alignment: Alignment) -> list[str]:
 
 
 def matched(transcript: list[str], heard: list[str]) -> list[bool]:
-    """Which transcript words appear, in order, in what was heard; ties keep the earliest words."""
-    table = [[0] * (len(heard) + 1)]
-    for word in transcript:
-        above, row = table[-1], [0]
-        for j, other in enumerate(heard):
-            row.append(above[j] + 1 if word == other else max(above[j + 1], row[j]))
+    """
+    Which transcript words appear, in order, in what was heard; ties keep the earliest words.
+
+    Two adjacent words on one side match the one word they make together on the other.
+    """
+    closed_transcript, closed_heard = _closed(transcript), _closed(heard)
+    table, steps = [[0] * (len(heard) + 1)], [[None] * (len(heard) + 1)]
+    for i, (word, closed) in enumerate(zip(transcript, closed_transcript), 1):
+        row, step_row = [0], [None]
+        for j, (other, closed_other) in enumerate(zip(heard, closed_heard), 1):
+            if word == other:
+                step = (1, 1)
+            elif closed == other:
+                step = (2, 1)
+            elif word == closed_other:
+                step = (1, 2)
+            else:
+                step = None
+            best = max(table[i - 1][j], row[j - 1])
+            if step:
+                best = max(best, table[i - step[0]][j - step[1]] + step[0])
+            row.append(best)
+            step_row.append(step)
         table.append(row)
+        steps.append(step_row)
 
     found = [False] * len(transcript)
     i, j = len(transcript), len(heard)
@@ -79,9 +98,15 @@ def matched(transcript: list[str], heard: list[str]) -> list[bool]:
         elif table[i][j - 1] == table[i][j]:
             j -= 1
         else:
-            found[i - 1] = True
-            i, j = i - 1, j - 1
+            words, others = steps[i][j]
+            found[i - words : i] = [True] * words
+            i, j = i - words, j - others
     return found
+
+
+def _closed(words: list[str]) -> list[Optional[str]]:
+    """Each word joined to the one before it, or None for the first."""
+    return [None, *(a + b for a, b in pairwise(words))]
 
 
 def word_coverage(transcript: list[str], heard: list[str]) -> Optional[float]:

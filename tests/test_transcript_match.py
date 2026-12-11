@@ -99,6 +99,26 @@ def test_a_long_comparison_stays_quick():
     assert time.perf_counter() - started < 0.25
 
 
+def test_both_halves_of_a_word_heard_closed_are_marked_heard():
+    assert marks("is there a re entry policy", "Is there a reentry policy?") == [
+        ("is", True), ("there", True), ("a", True), ("re", True), ("entry", True), ("policy", True),
+    ]
+
+
+def test_a_closed_word_heard_in_two_parts_is_heard():
+    assert coverage("is there a reentry policy", "Is there a re-entry policy?") == 1.0
+
+
+def test_only_adjacent_words_join():
+    assert matched(["re", "the", "entry"], ["reentry"]) == [False, False, False]
+    assert matched(["reentry"], ["re", "the", "entry"]) == [False]
+
+
+def test_a_join_keeps_the_words_around_it_in_order():
+    assert matched(["a", "re", "entry", "b"], ["b", "reentry", "a"]) == [False, True, True, False]
+    assert matched(["a", "reentry", "b"], ["a", "re", "entry", "b"]) == [True, True, True]
+
+
 def test_a_spelled_out_number_comes_from_every_word_in_it():
     assert transcript_tokens(aligned("i counted twenty five sheep")) == [
         Token("i", frozenset({1})),
