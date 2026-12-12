@@ -74,10 +74,29 @@ nothing either way and took 6% longer with timestamps. The switch was gated on
 no genuine read losing more than one word, and three did. Revisit if real takes
 come back with a later sentence missing from `recognition.text`.
 
+**Decoding stays at faster-whisper's default beam of 5 (#43).** Greedy decoding
+(`beam_size=1`, `spike/recognition.py`'s `+greedy` candidate) was measured on
+December 11, 2026, over #56's 41 takes. Under emulation with 2 threads it cut
+the median 5 to 15 s take from 2.81 to 2.27 s, the median 15 to 30 s take from
+5.07 to 2.83 s, and the 58.8 s clip from 11.6 to 7.0 s (14.6 to 9.2 s with the
+aligner and Praat busy), but the 3.7 s clip only from 2.55 to 2.33 s, since the
+encoder's padded 30 s window costs the same either way. Native arm64 had the
+same shape: 0.171 to 0.161 s on the short clip, 14% at the median on 5 to 15 s
+takes, 0.89 to 0.63 s on the long clip. Separation held: the lowest genuine read
+went from 0.667 to 0.625 (one word) and the highest other-words pair stayed at
+0.250. But greedy changed 12 genuine reads, 10 of them down, and six lost more
+than one word (the worst 4 of 42), so it failed #56's gate. All but one of the
+changes were on the reference project's samples; one of the 20 calibration takes
+lost a word. Production's takes so far run 3 to 6 s, where greedy saves least.
+Revisit if long takes become common or the recognizer's time starts to matter
+there.
+
 Rosetta has no AVX, so CTranslate2 runs about 15 times slower under emulation:
 a 58.8 s clip took 13.9 s emulated (18 s with the aligner and Praat busy) and
-0.93 s on native arm64. Native x86 is unmeasured. `RECOGNIZE_TIMEOUT` is 10 s,
-used twice like `ALIGN_TIMEOUT`, so recognition's worst case sits inside
+0.93 s on native arm64. On Cloud Run (2 vCPU), production's request lines put
+18 takes of 3.4 to 5.9 s at 540 to 1,113 ms to recognize, which was all but 67
+to 106 ms of each warm request's total; long clips there are unmeasured.
+`RECOGNIZE_TIMEOUT` is 10 s, used twice like `ALIGN_TIMEOUT`, so recognition's worst case sits inside
 alignment's 20 s plus Praat. Under emulation a clip past about 35 s runs out the
 clock and restarts the recognizer; `RECOGNIZE_TIMEOUT=30` gets the figure
 locally (0.97 for the 58.8 s clip, 15.2 s end to end). `RECOGNIZER_THREADS`
