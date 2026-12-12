@@ -6,6 +6,7 @@ paths:
   - "tests/test_aligner.py"
   - "tests/test_speech_span.py"
   - "spike/align_spike.py"
+  - "spike/oov_coverage.py"
 ---
 
 # Aligner
@@ -181,7 +182,8 @@ transcript's word count minus `len(oovs)`. The share of the clip under speech
 phones does separate them: 0.78–0.82 for real reads, slow ones included,
 against 0.02–0.22 for tones and looped clips in issue #3's measurements. The
 service returns the number and the caller owns the floor, so it can be
-re-tuned without a redeploy. `spn` spans are excluded, so OOV words lower it.
+re-tuned without a redeploy. An unknown word's `spn` span counts for up to a
+second (below).
 Since #45 the aligner can't stretch phones over a lead-in, which used to
 inflate it; the denominator is still the whole clip. Speech-dense audio
 with the wrong words still reads high (0.73); catching that
@@ -190,3 +192,45 @@ or a word over 2 s, was removed in #17 because it caught none of #3's
 mismatched takes. Of 39 later takes it flagged one that `speech_coverage`
 already separates and one bad alignment, by 30 ms. Nothing detects a bad
 alignment today.
+
+**An unknown word counts toward `speech_coverage` for up to a second (#51).**
+MFA aligns an OOV word as `<unk>` over one `spn` phone. While `spn` counted as
+silence, a take with anything in `oovs` read as if the word weren't said, so
+the client waived its 0.3 floor for every such take, and one unknown first
+name waived it for the whole sentence. `spike/oov_coverage.py` compared ways of
+counting `spn` on December 12, 2026, under emulation, over the reference
+project's 21 samples, the 20 calibration takes, `hello.wav`, and eight `say`
+clips. Against the same audio with every word known, 908 genuine reads with one
+word, or two adjacent words, swapped for an unknown token read a median 0.048
+low and up to 0.742 with `spn` left out (p90 0.140). Counted as speech, they
+read within 0.009 at p90 (worst 0.062). Left out of both sides of the ratio,
+they were off by a median 0.012 and up to 0.321. Five calibration takes whose
+prompts have words the dictionary lacks, against a dictionary copy with
+hand-written entries, read 0.043 to 0.185 low before and within 0.055 now
+(0.007 on four of them), and four `say` sentences with an unknown name within
+0.026.
+
+Counting `spn` uncapped failed the spike's guard. An unknown word gives the
+aligner somewhere to put audio the transcript doesn't match: `hello.wav`
+looped to 7.8 s against "Can you hear me okay, zzyzxqua?" put 6.4 s under
+`spn` and read 0.938 instead of 0.214 (0.664 with `spn` left out of both
+sides), and other-words pairs with one word swapped rose by up to 0.611. Of
+1,188 `spn` spans on genuine reads, 15 passed 1 s and the longest was 1.36 s
+(a slow "heliotropism"), so `OOV_PHONE_CREDIT` counts each span up to 1 s.
+That leaves genuine reads where the uncapped count put them (p90 0.009, worst
+0.062), takes the looped clip to 0.250 and the other-words rise to 0.124, and
+costs the heliotropism take 0.055. With two unknown words at the start the
+looped clip still reads 0.328; speech with the wrong words is `recognition`'s
+to catch, and tones stay at 0.017–0.091 however `spn` is counted. A take with
+nothing in `oovs` reads exactly as before. A short greeting where the unknown
+name is most of the clip never reaches the figure: all four `say` greetings
+("Hi, Marisol.") with the name unknown were refused with `too_little_speech` or
+`too_little_voicing`. The 50 genuine reads with every word known ran 0.51 to
+0.95. Rerun the spike if the acoustic model, the beams, or `SPAN_PAD` changes.
+
+`spike/oov_coverage.py` runs in the shipped image the way `spike/recognition.py`
+does (repo at `/src`, data at `/data`, `PYTHONPATH=/src`) and takes 10 to 15
+minutes under emulation over the 41-take set plus a few `say` clips. It
+computes every candidate figure from the phones itself, so its `today` column
+is the figure without the `spn` credit, not what `Alignment.speech_coverage`
+returns now.

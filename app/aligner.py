@@ -29,7 +29,10 @@ from app.speech_span import speech_span
 # Labels MFA emits for things that are not speech: praatio gaps, MFA's silence
 # word and phone, and the out-of-vocabulary word and phone.
 OOV_LABEL = "<unk>"
-NON_SPEECH_LABELS = frozenset({"", "<eps>", "sil", "sp", "spn", OOV_LABEL})
+OOV_PHONE = "spn"
+NON_SPEECH_LABELS = frozenset({"", "<eps>", "sil", "sp", OOV_PHONE, OOV_LABEL})
+# Past this an unknown word's span is soaking up audio the transcript doesn't match.
+OOV_PHONE_CREDIT = 1.0
 
 BEAMS = (10, 40, 160)
 CHUNK_FRAMES = 25
@@ -80,7 +83,8 @@ class Alignment:
         return [p for p in self.phones if p.is_speech]
 
     def speech_coverage(self, duration: float) -> float:
-        return sum(p.duration for p in self.speech_phones) / duration
+        unknown = sum(min(p.duration, OOV_PHONE_CREDIT) for p in self.phones if p.label == OOV_PHONE)
+        return (sum(p.duration for p in self.speech_phones) + unknown) / duration
 
 
 class Tokenized(NamedTuple):

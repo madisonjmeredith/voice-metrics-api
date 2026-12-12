@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.aligner import fold_accents
+from app.aligner import Alignment, PhoneSpan, WordSpan, fold_accents
 from tests.conftest import vowel_alignment
 
 
@@ -20,6 +20,21 @@ def test_speech_coverage_leaves_silence_out():
     alignment = vowel_alignment()
     assert alignment.speech_coverage(1.5) == pytest.approx(1.3 / 1.5)
     assert alignment.speech_coverage(13.0) == pytest.approx(0.1)
+
+
+def test_speech_coverage_counts_an_unknown_word_for_up_to_a_second():
+    alignment = Alignment(
+        words=[WordSpan("hi", 0.0, 0.5), WordSpan("<unk>", 0.5, 1.1), WordSpan("<unk>", 1.1, 3.1)],
+        phones=[
+            PhoneSpan("HH", 0.0, 0.2, 0),
+            PhoneSpan("AY1", 0.2, 0.5, 0),
+            PhoneSpan("spn", 0.5, 1.1),
+            PhoneSpan("spn", 1.1, 3.1),
+            PhoneSpan("sil", 3.1, 4.0),
+        ],
+        oovs=["marisol", "zorblax"],
+    )
+    assert alignment.speech_coverage(4.0) == pytest.approx((0.5 + 0.6 + 1.0) / 4.0)
 
 
 @pytest.mark.parametrize("typed", ["José", "Jose\u0301"], ids=["composed", "decomposed"])

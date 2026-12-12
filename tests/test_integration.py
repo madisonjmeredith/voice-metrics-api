@@ -87,6 +87,14 @@ def test_reports_out_of_vocabulary_words(aligner):
 
 
 @needs_mfa
+def test_an_unknown_word_counts_toward_speech_coverage(aligner):
+    duration = get_audio_duration(HELLO_WAV)
+    known = aligner.align(HELLO_WAV, duration, HELLO_TEXT)
+    unknown = aligner.align(HELLO_WAV, duration, "Hello there, zorblax.")
+    assert unknown.speech_coverage(duration) == pytest.approx(known.speech_coverage(duration), abs=0.07)
+
+
+@needs_mfa
 @pytest.mark.parametrize(
     "accented, plain",
     [
