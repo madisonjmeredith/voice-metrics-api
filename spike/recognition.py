@@ -22,7 +22,8 @@ The manifest is a JSON list of {id, set, audio, transcript}, with audio
 relative to the manifest. Items pair only with transcripts from their own set.
 
 A Whisper candidate with a `+timestamps` suffix, like `whisper-tiny.en+timestamps`,
-decodes with timestamps (#56). For tiny.en alone the shipped image needs only a
+decodes with timestamps (#56), and one with `+greedy` decodes with a beam of 1
+instead of 5 (#43). Suffixes combine. For tiny.en alone the shipped image needs only a
 link to its model: `ln -s /opt/whisper/tiny.en /opt/asr/faster-whisper-tiny.en`.
 """
 
@@ -54,7 +55,7 @@ def load(name: str):
     if name.startswith("whisper-"):
         from faster_whisper import WhisperModel
 
-        size, _, option = name.removeprefix("whisper-").partition("+")
+        size, *options = name.removeprefix("whisper-").split("+")
         model = WhisperModel(
             str(MODELS / f"faster-whisper-{size}"),
             device="cpu", compute_type="int8", cpu_threads=THREADS, num_workers=1,
@@ -63,9 +64,9 @@ def load(name: str):
 
         def recognize(samples: np.ndarray) -> str:
             segments, _ = model.transcribe(
-                samples, language="en", beam_size=5, temperature=0.0,
+                samples, language="en", beam_size=1 if "greedy" in options else 5, temperature=0.0,
                 condition_on_previous_text=False, vad_filter=False,
-                without_timestamps=option != "timestamps",
+                without_timestamps="timestamps" not in options,
             )
             return "".join(s.text for s in segments).strip()
 
