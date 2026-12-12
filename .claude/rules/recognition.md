@@ -107,8 +107,19 @@ When the recognizer is busy, times out, or has lost its worker, `/analyze`
 still answers 200 with `recognition: null` and the request line names the
 reason. Those strings live in `RECOGNITION_FAILURES`, apart from `ERRORS`:
 they aren't refusals and get no error body, and the contract test keeps them
-from colliding with an error code. An unexpected exception from the worker is
-still a 500. The probes report `recognizer` but only the aligner and the
+from colliding with an error code. Any other exception from the worker
+answers 200 too (#44), with `recognition=recognition_failed
+recognition_error=<class>` on the request line and an ERROR line carrying the
+traceback.
+The scores are already computed by then, and the client retries a bare 500
+twice, so an error that repeats on the same audio left the take unscored. In
+the response a bug looks like an outage; the ERROR line tells them apart. The
+client treats a null `word_coverage` as passing its 0.75 prompt-match floor, so
+a failed recognition lets the take past that floor.
+`RECOGNITION_FAILED` is a constant, not a row in `RECOGNITION_FAILURES`, so
+the table stays the three known reasons and the catch-all is its own clause.
+The worker isn't restarted, since an ordinary exception leaves it alive. The
+probes report `recognizer` but only the aligner and the
 analyzer decide the verdict, so an advisory figure can't get an instance
 replaced; the next call restarts a down recognizer. A recognizer that won't
 load at boot exits like the other pools, since that's a broken image. Under

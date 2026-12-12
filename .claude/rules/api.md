@@ -21,8 +21,9 @@ heard, OOV words (only their
 count), the upload's filename, an error's `detail` (ffmpeg's stderr, kalpy's
 message, validation input), or the client IP; the `code` names the error.
 `test_no_log_line_carries_request_content` sends a name through each path. The
-one gap: an unhandled exception's traceback, which uvicorn logs, carries that
-exception's message. `configure_logging` sends uvicorn's own loggers through
+one gap is tracebacks: uvicorn's for an unhandled exception and `_recognition`'s
+for an unexpected recognizer error (#44) carry the exception's message, though
+the recognizer never gets the transcript. `configure_logging` sends uvicorn's own loggers through
 the app's handler and disables `uvicorn.access`, because the request line
 replaces it and a probe every few seconds would flood it; doing that in code
 instead of a CMD flag keeps a local `uvicorn` run from logging each request
