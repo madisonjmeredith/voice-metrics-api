@@ -217,6 +217,7 @@ RECOGNITION_FAILURES: dict[type[Exception], str] = {
     RecognitionTimeout: "recognition_timeout",
     RecognizerUnavailable: "recognizer_unavailable",
 }
+RECOGNITION_FAILED = "recognition_failed"
 
 
 def _error_response(status: int, detail, code: str, retryable: bool, headers=None) -> JSONResponse:
@@ -324,6 +325,10 @@ async def _recognition(task: asyncio.Task, alignment: Alignment) -> tuple[Option
         text = await task
     except tuple(RECOGNITION_FAILURES) as exc:
         note(recognition=RECOGNITION_FAILURES[type(exc)])
+        return None, {}
+    except Exception as exc:
+        logger.exception("recognition failed error=%s", type(exc).__name__)
+        note(recognition=RECOGNITION_FAILED, recognition_error=type(exc).__name__)
         return None, {}
     comparison = compare(alignment, text)
     figures = {

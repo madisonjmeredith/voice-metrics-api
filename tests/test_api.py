@@ -236,6 +236,24 @@ def test_a_recognizer_that_cannot_answer_leaves_only_the_recognition_null(client
 
 
 @needs_ffmpeg
+def test_a_recognizer_bug_scores_the_take_and_logs_its_traceback(client, vowel_a, logs):
+    with client(FakeAligner(vowel_alignment()), recognizer=FakeRecognizer(error=RuntimeError("boom"))) as c:
+        response = post_analyze(c, vowel_a, include_phones=1)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["recognition"] is None
+    assert body["pitch"]["mean"] is not None
+    assert [w["heard"] for w in body["words"]] == [None]
+    [line] = request_lines(logs)
+    assert line.levelno == logging.INFO
+    assert " recognition=recognition_failed recognition_error=RuntimeError" in line.getMessage()
+    [failure] = [r for r in logs.records if r.name == "app.main" and r.levelno == logging.ERROR]
+    assert failure.getMessage() == "recognition failed error=RuntimeError"
+    assert isinstance(failure.exc_info[1], RuntimeError)
+
+
+@needs_ffmpeg
 @pytest.mark.parametrize(
     "aligner, audio, code",
     [
@@ -288,8 +306,11 @@ def test_error_codes_are_the_published_contract():
         "RecognitionTimeout": "recognition_timeout",
         "RecognizerUnavailable": "recognizer_unavailable",
     }
+    assert main.RECOGNITION_FAILED == "recognition_failed"
     framework = set(main.FRAMEWORK_ERROR_CODES.values())
-    assert set(main.RECOGNITION_FAILURES.values()).isdisjoint({*codes, *framework})
+    reasons = {*main.RECOGNITION_FAILURES.values(), main.RECOGNITION_FAILED}
+    assert len(reasons) == len(main.RECOGNITION_FAILURES) + 1
+    assert reasons.isdisjoint({*codes, *framework})
 
 
 @needs_ffmpeg
