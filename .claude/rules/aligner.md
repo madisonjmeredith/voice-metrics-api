@@ -6,6 +6,7 @@ paths:
   - "tests/test_aligner.py"
   - "tests/test_speech_span.py"
   - "spike/align_spike.py"
+  - "spike/frame_phase.py"
   - "spike/oov_coverage.py"
 ---
 
