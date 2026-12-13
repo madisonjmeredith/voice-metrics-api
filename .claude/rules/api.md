@@ -77,7 +77,8 @@ size and refuses #24's 20,000-word one before anything runs, but it doesn't
 bound alignment time. A repeated short word aligns slowly: against a 59 s
 clip, 200 repeats of `it` aligned in 0.8 s, 250 in 6.9 s, and 333 ran past
 `ALIGN_TIMEOUT` and restarted the worker, while 741 real words failed
-(`alignment_failed`) in 1.6 s. That cliff sits inside the word count of an
+(`alignment_failed`) in 1.6 s. Aligning five times (#53) moved the cliff a
+little lower (`.claude/rules/aligner.md`, #40). That cliff sits inside the word count of an
 honest 60 s read, so no length cap can remove it; the aligner's own deadline
 (#40) is what bounds it.
 
@@ -118,7 +119,7 @@ fields once something reads them.
 Under `include_phones=1`, `words[].heard` is true or false once recognition
 answered, and null when `recognition` is null or the word gave no token (a
 filler like `um`). Each phone's `word_index` is its word's position in
-`words`, not in the aligner's word list, which counts silences.
+`words`, not in the aligner's word list, which keeps unknown words.
 
 `/analyze`'s `speech_span` is `{start, end}`, the padded slice the aligner
 worked on, or null when Silero heard no speech and the whole clip was aligned

@@ -1,5 +1,5 @@
 """
-Read an MFA TextGrid into the same spans the in-process aligner produces.
+Read an MFA TextGrid into an Alignment, silences included, as one pass of the aligner would give it.
 
 Test-only: the service gets its intervals straight from kalpy without
 touching a file. This is how checked-in alignments become fixtures.

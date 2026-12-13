@@ -81,10 +81,23 @@ branch kept all 41. A tone right up against the read still moves `balanced`
 through `SPAN_PAD` (`hello.wav`: 0.553 plain, 0.600 to 0.611 behind a tone,
 0.550 to 0.560 behind silence of the same length), so the integration test
 for #52 checks pitch only. Shifting a take later in the file with 3 s of
-digital silence moves `balanced` by up to 0.079 (15 of 41 takes over 0.01),
-against 0.004 at most for a re-encode alone; that is #53, not fixed.
+digital silence moved `balanced` by up to 0.079 (15 of 41 takes over 0.01),
+against 0.004 at most for a re-encode alone. That was #53 (below).
 `analyzer_pool._measure` stays a one-line wrapper over `measure_phones`
 because spikes and `tests/test_api.py` import it.
+
+**A phone's reading is the average of its passes' midpoint readings (#53).**
+The aligner pools five passes a fifth of a frame apart (`.claude/rules/aligner.md`),
+and a phone carries the midpoint each of its passes gave it. `measure_phones`
+reads F0 to F3 at every one and averages them. A value stands only when more
+than half the readings have one, so a phone unvoiced in three of five passes
+reads no pitch, as one pass would have. Every reading is still a midpoint
+reading, which is what `stats.json` describes. Averaging the boundaries and
+reading once at the averaged midpoint was the other way to pool. Over the 41
+takes in five versions each, it left `balanced` spreading a median of 0.0065
+per take, against 0.0043 for averaged readings. A phone from a single alignment
+(test stand-ins, `tests/textgrids.py`) has no pass midpoints, so its
+`midpoints` is just its own and it is read once.
 
 **The aligned phone label is the stats key.** The reference looked up the
 cmudict pronunciation by index within the word, which drifts on pronunciation

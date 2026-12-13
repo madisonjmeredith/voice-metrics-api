@@ -52,7 +52,7 @@ budget `AlignerPool.align` passes runs out: `ALIGN_TIMEOUT` less
 The caller gets the same 504 `alignment_timeout`, and nothing restarts. At the
 slowest rate measured (3.7 ms a frame), a chunk overshoots by about 0.1 s. An
 alignment that needs between 9.5 and 10 s now gets the 504 instead of a 200;
-genuine takes align in under a second. Raising the pool's clock instead would
+genuine takes align in about a second at most, all five passes included (#53). Raising the pool's clock instead would
 push the worst case past the client's 30 s. The beams run 10, 40, 160 on one
 graph. The two `KalpyAligner`s this replaced ran 10 then 40, and 40 then 160,
 and the second 40 repeated the first exactly. Per-frame likelihoods only fed
@@ -63,7 +63,10 @@ replay if kalpy or the beams change. On a 58.8 s `say` clip, 333 repeats of
 `it` and 2,000 of `a` now get the 504 at about 9.6 s from the same aligner
 process. Before, the slow ones restarted it, and the next take waited 7.6 s
 for the reload. 250 repeats of `it`, a 504 and a restart before, aligned in
-7.4 s without the repeated pass. Capping
+7.4 s without the repeated pass. The five passes of #53 share the budget, which
+moves the cliff a little lower. On another 58.8 s clip, `main` aligned 290
+repeats of `it` in 6.7 s and gave 310 the 504. The branch aligned 250 in 4.6 s
+and gave 270 the 504. Capping
 `max_active` was tried: at 1,000 or 3,000, 333 repeats of `it` still failed
 every beam, only faster, so it would turn the 504 into a 422 without aligning
 anything.
@@ -101,6 +104,73 @@ after; the median pitch shift was 0.2 and 1.2 Hz (max 7.9), the median
 returned identical bodies. Rerun that replay if `SPAN_PAD`, the VAD options, or
 the faster-whisper or onnxruntime version changes.
 
+**Each take is aligned five times, a fifth of a frame apart (#53).** Kaldi
+lays its 10 ms frames from the start of the span `align` hands it, and
+`update_utterance_boundaries` adds that start back, so every boundary sits on
+a 10 ms grid anchored there. Silero's starts are multiples of its 32 ms window
+from the clip's start, so a pause before the speech moves that grid against the
+speech by a multiple of 2 ms. The features change with it: most boundaries
+move by a frame, a few by 40 to 60 ms, and now and then a word's pronunciation
+flips. With one reading per phone at its midpoint, a take's figures were one
+draw out of five that nothing in the recording chose. `align` now decodes
+`PHASES` passes over one compiled graph and one deadline, each starting
+`frame_shift / PHASES` (32 samples) after the last. `pool_passes` gives each
+transcript word the pronunciation most passes chose (a tie goes to the earliest
+pass), averages the word's and its phones' starts and ends over those passes,
+and keeps each pass's phone midpoint. `measure_phones` reads at every one and
+averages them (below). Silence between words is left out of the pooled
+alignment, so a pause in one pass doesn't keep that pass out. If the first pass
+fails at every beam, `AlignmentError` is raised as before. A later pass that
+fails is left out. `phase_starts` aims a thousandth of a sample past each start
+because librosa truncates `offset * sr`.
+
+`spike/frame_phase.py` scored the 41 takes with transcripts (the reference
+project's 21 samples and the 20 calibration takes) under emulation on December
+12, 2026. Each take came in five versions: re-encoded at 48 kHz, and behind
+digital silence of 3 s, 3.0137 s, and 3 s plus one and two 48 kHz samples.
+
+- Across a take's five versions, one pass spread `balanced` by a median of
+  0.021 and at most 0.080, with 26 takes over 0.01. Five passes spread it by
+  0.0043 and at most 0.041, with 9 over. The pitch median spread 1.1 Hz and at
+  most 8.3 Hz with one pass, 0.7 Hz and at most 4.5 Hz with five.
+- Behind 3 s of silence, which leaves the 16 kHz samples as they were, one pass
+  moved `balanced` by a median of 0.0076 and at most 0.079. Five passes moved
+  it by 0.0005 and at most 0.0063.
+- The rest of the spread comes from the samples themselves. The sub-sample
+  shifts change no frame's phase, yet moved one pass's `balanced` by up to
+  0.080 and five passes' by up to 0.026, because a tiny change to the audio can
+  still flip a pass.
+- On the re-encodes, five passes moved `balanced` from where one pass put it by
+  a median of 0.0063 and at most 0.058 (mean +0.002). The pitch median moved
+  by 0.29 Hz and at most 5.1 Hz (mean −0.3 Hz).
+
+A scratch version of the spike measured the alternatives:
+
+- Pooling only the passes whose pronunciations all matched the first pass's
+  left 6 takes over 0.01 behind 3 s of silence. The per-word majority left none.
+  In 50 of 123 runs, some pass picked another pronunciation somewhere.
+- Averaging the boundaries and reading once, at the averaged midpoint, spread
+  `balanced` by a median of 0.0065, with 15 takes over 0.01.
+- Ten passes 1 ms apart did no better than five.
+
+The service was replayed against `main` under emulation, one container at a time,
+over the 41 takes and a 58.8 s `say` clip:
+
+- Every take answered 200 on both images, and identical requests returned
+  identical bodies.
+- `aligner_ms` (Silero included) went from a median of 135 ms to 360 ms: 61 to
+  158 ms under 6 s, 271 to 712 ms over 15 s, and 1,124 ms at most.
+- On the 58.8 s clip it went from 452–636 ms to 1,055–1,098 ms, but the
+  request still took 12.5 s end to end, because recognition runs beside it and
+  takes longer.
+- Against `main`, `balanced` moved by a median of 0.0064 and at most 0.051, with
+  7 takes over 0.01. The pitch median moved by 0.4 Hz and at most 5.1 Hz, and
+  `speech_coverage` by at most 0.008. `word_coverage`, `heard`, and
+  `phone_count` didn't change.
+
+Rerun the spike if `PHASES`, `SPAN_PAD`, the acoustic model, kalpy, or the
+beams change.
+
 **The lexicon check runs in the aligner process.**
 `POST /lexicon` calls `LoadedAligner.tokenize` through the pool, so its answer
 is what an alignment would do by construction, and a change to `tokenize`
@@ -113,7 +183,8 @@ startup. The queue wait it would have saved is usually small. Measured on
 the built image under emulation, a three-word check takes 1.8 ms end to end
 and 1,000 entries take 11 to 13 ms. With four clients looping `/analyze` the
 median stayed near 3 ms, the 90th percentile was 254 to 317 ms, and the
-slowest of 200 took 771 ms. The response shape is the same either way, so the
+slowest of 200 took 771 ms. That was before #53, which roughly tripled an
+alignment's time, so the wait behind one has grown with it. The response shape is the same either way, so the
 check can move in-process later without a caller noticing.
 `AlignerPool.tokenize` shares `align`'s two clocks. Waiting never restarts
 anything, so a check can't kill a reload or an alignment it was only waiting

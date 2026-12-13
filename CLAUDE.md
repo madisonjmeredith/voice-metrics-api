@@ -102,6 +102,10 @@ has no `ffmpeg` on its PATH. Nor does `docker exec <container> python` find Pyth
 works too, but without `-i` it silently ignores a script on stdin. Sampling `/tmp` during a request with `docker exec <container> sh -c 'du -sk /tmp'`
 in a loop takes about 100 ms a sample, so a request that finishes faster can be missed entirely.
 
+To check that a new test fails against `main`, mount a checkout of `main`'s `app/` (a temporary git worktree)
+over the test image's code: `docker run --rm --platform linux/amd64 -v <main checkout>/app:/app/app:ro voice-metrics-api:test pytest tests/test_integration.py -k <name>`.
+The image's own tests and conftest still run, so only the service code is `main`'s.
+
 `pytest.ini` already passes `-q`, so adding another hides the summary line.
 A stand-in from a test module makes a spawned worker import that module
 (pytest, numpy) on its first call, about 1 s under emulation and before the

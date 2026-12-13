@@ -14,6 +14,7 @@ from tests.conftest import (
     FIXTURES,
     FS,
     HELLO_LEAD_IN,
+    HELLO_PAUSES,
     HELLO_WAV,
     needs_mfa,
     needs_whisper,
@@ -77,6 +78,17 @@ def test_a_low_level_lead_in_is_left_out_of_the_alignment(aligner, hello_after_l
     assert alignment.speech_phones[0].start == pytest.approx(
         HELLO_LEAD_IN + plain.speech_phones[0].start, abs=0.05
     )
+
+
+@needs_mfa
+def test_a_longer_pause_before_the_speech_only_delays_the_phones(aligner, hello_after_pauses):
+    short, long = (aligner.align(wav, get_audio_duration(wav), HELLO_TEXT) for wav in hello_after_pauses)
+    delay = HELLO_PAUSES[1] - HELLO_PAUSES[0]
+
+    assert [p.label for p in long.speech_phones] == [p.label for p in short.speech_phones]
+    for a, b in zip(long.speech_phones, short.speech_phones):
+        assert a.start - delay == pytest.approx(b.start, abs=0.005)
+        assert a.end - delay == pytest.approx(b.end, abs=0.005)
 
 
 @needs_mfa
@@ -197,6 +209,16 @@ def test_a_low_level_lead_in_does_not_move_the_scores(app_client, hello_after_le
     plain, padded = plain.json(), padded.json()
     assert padded["pitch"]["median"] == pytest.approx(plain["pitch"]["median"], abs=5.0)
     assert padded["resonance"]["balanced"] == pytest.approx(plain["resonance"]["balanced"], abs=0.05)
+
+
+@needs_mfa
+def test_a_longer_pause_before_the_speech_does_not_move_the_scores(app_client, hello_after_pauses):
+    short, long = (post_analyze(app_client, wav, HELLO_TEXT) for wav in hello_after_pauses)
+
+    assert long.status_code == short.status_code == 200, long.text
+    short, long = short.json(), long.json()
+    assert long["pitch"]["median"] == pytest.approx(short["pitch"]["median"], abs=0.5)
+    assert long["resonance"]["balanced"] == pytest.approx(short["resonance"]["balanced"], abs=0.002)
 
 
 @needs_mfa

@@ -8,7 +8,9 @@ call; this module mirrors its internals
 (montreal_forced_aligner/command_line/align_one.py) without that overhead.
 The decode itself mirrors kalpy's gmm_align_compiled (Kaldi's
 AlignUtteranceWrapper) a chunk of frames at a time, so a deadline can stop a
-slow one without killing the process.
+slow one without killing the process. Each take is aligned PHASES times, a
+fraction of a frame apart, and pooled, because where Kaldi's 10 ms frames fall
+against the speech moves the boundaries.
 
 Everything from kalpy and MFA is imported lazily so the dataclasses and label
 sets here can be used on machines without the conda environment.
@@ -17,26 +19,29 @@ sets here can be used on machines without the conda environment.
 import ctypes
 import math
 import re
+import statistics
 import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from app.converter import read_samples
+from app.converter import SAMPLE_RATE, read_samples
 from app.speech_span import speech_span
 
 # Labels MFA emits for things that are not speech: praatio gaps, MFA's silence
 # word and phone, and the out-of-vocabulary word and phone.
 OOV_LABEL = "<unk>"
 OOV_PHONE = "spn"
-NON_SPEECH_LABELS = frozenset({"", "<eps>", "sil", "sp", OOV_PHONE, OOV_LABEL})
+SILENCE_LABELS = frozenset({"", "<eps>", "sil", "sp"})
+NON_SPEECH_LABELS = SILENCE_LABELS | {OOV_PHONE, OOV_LABEL}
 # Past this an unknown word's span is soaking up audio the transcript doesn't match.
 OOV_PHONE_CREDIT = 1.0
 
 BEAMS = (10, 40, 160)
 CHUNK_FRAMES = 25
 DITHER_SEED = 1
+PHASES = 5
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,11 @@ class WordSpan(Span):
 @dataclass(frozen=True)
 class PhoneSpan(Span):
     word_index: Optional[int] = None
+    pass_midpoints: tuple[float, ...] = ()
+
+    @property
+    def midpoints(self) -> tuple[float, ...]:
+        return self.pass_midpoints or (self.midpoint,)
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,11 @@ class Alignment:
     def speech_coverage(self, duration: float) -> float:
         unknown = sum(min(p.duration, OOV_PHONE_CREDIT) for p in self.phones if p.label == OOV_PHONE)
         return (sum(p.duration for p in self.speech_phones) + unknown) / duration
+
+
+class AlignedWord(NamedTuple):
+    word: WordSpan
+    phones: list[Span]
 
 
 class Tokenized(NamedTuple):
@@ -212,22 +227,27 @@ class LoadedAligner:
         utterance.apply_cmvn(cmvn)
         return utterance
 
-    def _align_utterance(self, utterance, deadline: float):
-        from _kalpy.decoder import FasterDecoder, FasterDecoderOptions
-        from _kalpy.fstext import GetLinearSymbolSequence
-        from _kalpy.gmm import DecodableAmDiagGmmScaled
+    def _graph(self, normalized: str):
         from _kalpy.hmm import AddTransitionProbs
-        from kalpy.gmm.data import Alignment as KalpyAlignment
 
         gmm = self._gmm
-        features = utterance.generate_features(self._acoustic_model)
-        graph = self._graph_compiler.compile_fst(utterance.transcript)
+        graph = self._graph_compiler.compile_fst(normalized)
         if graph.NumStates() == 0:
             # FasterDecoder asserts on a graph with no start state, and the assert is abort().
             raise AlignmentError("The transcript compiled to an empty graph.")
         AddTransitionProbs(
             gmm.transition_model, [], gmm.transition_scale, gmm.self_loop_scale, graph
         )
+        return graph
+
+    def _align_utterance(self, utterance, graph, deadline: float):
+        from _kalpy.decoder import FasterDecoder, FasterDecoderOptions
+        from _kalpy.fstext import GetLinearSymbolSequence
+        from _kalpy.gmm import DecodableAmDiagGmmScaled
+        from kalpy.gmm.data import Alignment as KalpyAlignment
+
+        gmm = self._gmm
+        features = utterance.generate_features(self._acoustic_model)
         decodable = DecodableAmDiagGmmScaled(
             gmm.acoustic_model, gmm.transition_model, features, gmm.acoustic_scale
         )
@@ -269,18 +289,57 @@ class LoadedAligner:
 
         span = speech_span(read_samples(wav_path))
         begin, end = span or (0.0, duration)
-        utterance = self._utterance(wav_path, begin, end, normalized)
-        return _alignment_from_ctm(self._align_utterance(utterance, deadline), oovs, span)
+        graph = self._graph(normalized)
+        passes: list[list[AlignedWord]] = []
+        for start in phase_starts(begin, self._mfcc_computer.frame_shift):
+            utterance = self._utterance(wav_path, start, end, normalized)
+            try:
+                passes.append(_transcript_words(self._align_utterance(utterance, graph, deadline)))
+            except AlignmentError:
+                if not passes:
+                    raise
+        return pool_passes(passes, oovs, span)
 
 
-def _alignment_from_ctm(ctm, oovs: list[str], span: Optional[tuple[float, float]]) -> Alignment:
+def phase_starts(begin: float, frame_shift: float) -> list[float]:
+    first = int(begin * SAMPLE_RATE)
+    step = round(frame_shift * SAMPLE_RATE / PHASES)
+    # librosa truncates offset * sr to a whole sample, so aim a hair past each one.
+    return [(first + k * step + 0.001) / SAMPLE_RATE for k in range(PHASES)]
+
+
+def _transcript_words(ctm) -> list[AlignedWord]:
+    return [
+        AlignedWord(WordSpan(w.label, w.begin, w.end), [Span(p.label, p.begin, p.end) for p in w.phones])
+        for w in ctm.word_intervals
+        if w.label not in SILENCE_LABELS
+    ]
+
+
+def pool_passes(
+    passes: list[list[AlignedWord]], oovs: list[str], span: Optional[tuple[float, float]]
+) -> Alignment:
     words: list[WordSpan] = []
     phones: list[PhoneSpan] = []
-    for word_index, interval in enumerate(ctm.word_intervals):
-        word = WordSpan(interval.label, interval.begin, interval.end)
+    for index, placements in enumerate(zip(*passes, strict=True)):
+        pronunciations = [tuple(p.label for p in placed.phones) for placed in placements]
+        # max keeps the first of equals, so a tie goes to the earliest pass.
+        chosen = max(pronunciations, key=pronunciations.count)
+        agreeing = [placed for placed, p in zip(placements, pronunciations) if p == chosen]
+        word = WordSpan(agreeing[0].word.label, *_mean_bounds([t.word for t in agreeing]))
         words.append(word)
-        phones.extend(
-            PhoneSpan(p.label, p.begin, p.end, word_index if word.is_speech else None)
-            for p in interval.phones
-        )
+        for position, label in enumerate(chosen):
+            spans = [t.phones[position] for t in agreeing]
+            phones.append(
+                PhoneSpan(
+                    label,
+                    *_mean_bounds(spans),
+                    index if word.is_speech else None,
+                    tuple(s.midpoint for s in spans),
+                )
+            )
     return Alignment(words=words, phones=phones, oovs=oovs, speech_span=span)
+
+
+def _mean_bounds(spans: list[Span]) -> tuple[float, float]:
+    return statistics.fmean(s.start for s in spans), statistics.fmean(s.end for s in spans)

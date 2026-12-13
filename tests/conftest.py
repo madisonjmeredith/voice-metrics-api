@@ -27,6 +27,7 @@ FS = 16000
 FIXTURES = Path(__file__).parent / "fixtures"
 HELLO_WAV = FIXTURES / "hello.wav"
 HELLO_LEAD_IN = 1.75
+HELLO_PAUSES = (1.0, 3.0)
 
 BANDWIDTHS = [60.0, 90.0, 120.0, 150.0, 200.0]
 
@@ -195,6 +196,16 @@ def hello_after_lead_in(audio_dir: Path) -> Path:
     lead_in = np.concatenate([noise(1.0, -40), noise(HELLO_LEAD_IN - 1.0, -70)])
     signal = np.concatenate([lead_in, read_samples(HELLO_WAV), noise(1.5, -70)])
     return write_wav(audio_dir / "hello_lead_in.wav", signal)
+
+
+@pytest.fixture(scope="session")
+def hello_after_pauses(audio_dir: Path) -> list[Path]:
+    """hello.wav after each of HELLO_PAUSES of silence; unpadded, its speech span is cut short."""
+    hello = read_samples(HELLO_WAV)
+    return [
+        write_wav(audio_dir / f"hello_after_{seconds:g}s.wav", np.concatenate([np.zeros(int(FS * seconds)), hello]))
+        for seconds in HELLO_PAUSES
+    ]
 
 
 @pytest.fixture(scope="session")
